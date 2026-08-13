@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from typing import List
 
 import hashlib
@@ -9,7 +9,7 @@ import unicodedata
 from datetime import datetime, timedelta
 
 from . import models, schemas
-from .database import engine, get_db, Base
+from .database import engine, get_db, Base, SessionLocal
 from .ml.ml_engine import get_engine
 from . import inventory_engine as inv
 from . import ai_service
@@ -38,6 +38,40 @@ def _normalise_product_name(name: str) -> str:
         char for char in unicodedata.normalize("NFKC", name).casefold()
         if char.isalnum()
     )
+
+
+def _backfill_legacy_sales() -> None:
+    """Make the pre-existing weekly sales visible in the date-based report once."""
+    db = SessionLocal()
+    try:
+        records = db.query(models.SalesRecord).all()
+        product_ids_with_transactions = {
+            product_id for (product_id,) in db.query(models.SaleTransaction.product_id).distinct()
+        }
+        now = datetime.utcnow().replace(hour=12, minute=0, second=0, microsecond=0)
+        for record in records:
+            # A product with a transaction has already begun using the new ledger.
+            if record.product_id in product_ids_with_transactions:
+                continue
+            product = db.query(models.Product).filter(models.Product.id == record.product_id).first()
+            if not product or record.units_sold <= 0:
+                continue
+            sale_date = now - timedelta(days=max(0, 4 - record.week_index) * 7)
+            revenue = round(record.units_sold * product.selling_price, 2)
+            profit = round(record.units_sold * (product.selling_price - product.cost_price), 2)
+            db.add(models.SaleTransaction(
+                product_id=record.product_id,
+                units_sold=record.units_sold,
+                revenue=revenue,
+                profit=profit,
+                created_at=sale_date,
+            ))
+        db.commit()
+    finally:
+        db.close()
+
+
+_backfill_legacy_sales()
 
 
 def _check_and_update_lead_time(p: models.Product, db: Session):
@@ -382,9 +416,13 @@ def record_product_sale(payload: schemas.RecordSaleIn, db: Session = Depends(get
     else:
         db.add(models.SalesRecord(product_id=p.id, week_index=4, week_label="Week 4", units_sold=units))
 
+    revenue = round(units * p.selling_price, 2)
+    profit = round(units * (p.selling_price - p.cost_price), 2)
+    db.add(models.SaleTransaction(
+        product_id=p.id, units_sold=units, revenue=revenue, profit=profit
+    ))
     db.commit()
     db.refresh(p)
-    revenue = round(units * p.selling_price, 2)
     return {
         "status": "ok",
         "product_id": p.id,
@@ -392,6 +430,86 @@ def record_product_sale(payload: schemas.RecordSaleIn, db: Session = Depends(get
         "units_sold": units,
         "revenue_earned": revenue,
         "current_stock": p.current_stock
+    }
+
+
+@app.get("/api/sales-report")
+def sales_summary(
+    shop_id: int,
+    range: str = "month",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    search: str = "",
+    category: str = "",
+    db: Session = Depends(get_db),
+):
+    """Return product-level sale totals, filtering transactions at the database."""
+    now = datetime.utcnow()
+    start = None
+    end = None
+    if range == "today":
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    elif range == "week":
+        start = (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif range == "month":
+        start = (now - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif range == "custom":
+        try:
+            start = datetime.fromisoformat(start_date) if start_date else None
+            end = datetime.fromisoformat(end_date) + timedelta(days=1) if end_date else None
+        except ValueError:
+            raise HTTPException(422, "Use YYYY-MM-DD for custom date filters")
+
+    join_conditions = [models.SaleTransaction.product_id == models.Product.id]
+    if start:
+        join_conditions.append(models.SaleTransaction.created_at >= start)
+    if end:
+        join_conditions.append(models.SaleTransaction.created_at < end)
+
+    query = (
+        db.query(
+            models.Product.id.label("product_id"),
+            models.Product.name.label("product_name"),
+            models.Product.category,
+            func.coalesce(func.sum(models.SaleTransaction.units_sold), 0).label("units_sold"),
+            func.coalesce(func.sum(models.SaleTransaction.revenue), 0).label("revenue"),
+            func.coalesce(func.sum(models.SaleTransaction.profit), 0).label("profit"),
+        )
+        .outerjoin(models.SaleTransaction, and_(*join_conditions))
+        .filter(models.Product.shop_id == shop_id)
+    )
+    if search.strip():
+        query = query.filter(func.lower(models.Product.name).contains(search.strip().casefold()))
+    if category.strip():
+        query = query.filter(models.Product.category == category.strip())
+
+    rows = (
+        query.group_by(models.Product.id)
+        .having(func.sum(models.SaleTransaction.units_sold) > 0)
+        .order_by(func.sum(models.SaleTransaction.revenue).desc())
+        .all()
+    )
+    products = []
+    for row in rows:
+        revenue = round(float(row.revenue), 2)
+        profit = round(float(row.profit), 2)
+        products.append({
+            "product_id": row.product_id,
+            "product_name": row.product_name,
+            "category": row.category,
+            "units_sold": round(float(row.units_sold), 2),
+            "revenue": revenue,
+            "profit": profit,
+            "margin_pct": round((profit / revenue * 100) if revenue else 0, 1),
+        })
+    return {
+        "products": products,
+        "categories": [category for (category,) in db.query(models.Product.category).filter(models.Product.shop_id == shop_id).distinct().all()],
+        "totals": {
+            "units_sold": round(sum(item["units_sold"] for item in products), 2),
+            "revenue": round(sum(item["revenue"] for item in products), 2),
+            "profit": round(sum(item["profit"] for item in products), 2),
+        },
     }
 
 

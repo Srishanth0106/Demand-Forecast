@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import {
-  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
+  LineChart, Line, BarChart, Bar, Area, ComposedChart, ReferenceLine, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   ResponsiveContainer
 } from 'recharts';
 import {
@@ -1111,49 +1111,94 @@ function Products({ shop, onChanged }) {
 
 // ---------------- SALES HISTORY ----------------
 function SalesHistory({ shop }) {
-  const [products, setProducts] = useState([]);
+  const [report, setReport] = useState({ products: [], categories: [], totals: { units_sold: 0, revenue: 0, profit: 0 } });
+  const [range, setRange] = useState("month");
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!shop) return;
-    api.get(`/api/products`, { params: { shop_id: shop.id } }).then(res => setProducts(res.data));
-  }, [shop]);
+    setLoading(true);
+    api.get(`/api/sales-report`, {
+      params: { shop_id: shop.id, range, search, category, ...(range === "custom" ? { start_date: startDate, end_date: endDate } : {}) }
+    })
+      .then(res => setReport(res.data))
+      .catch(err => console.error("Unable to load sales report", err))
+      .finally(() => setLoading(false));
+  }, [shop, range, search, category, startDate, endDate]);
+
+  const categories = report.categories || [];
 
   return (
     <div className="fade-in">
       <div className="mb-6">
         <h1 className="font-display text-2xl font-800 mb-1">Sales & Revenue History</h1>
-        <p className="text-[var(--ink-soft)] text-sm">Weekly recorded sales units and revenue tracking per product in SQLite.</p>
+        <p className="text-[var(--ink-soft)] text-sm">Track units sold, revenue, profit, and margin by product for the period you choose.</p>
+      </div>
+
+      <div className="ledger-card p-5 mb-6">
+        <div className="flex flex-col lg:flex-row lg:items-end gap-4">
+          <div>
+            <label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-2">Date range</label>
+            <div className="flex flex-wrap gap-2">
+              {[ ["today", "Today"], ["week", "Last 7 days"], ["month", "Last 30 days"], ["custom", "Custom"] ].map(([value, label]) => (
+                <button key={value} type="button" onClick={() => setRange(value)} className={range === value ? "btn-primary text-xs" : "btn-secondary text-xs"}>{label}</button>
+              ))}
+            </div>
+          </div>
+          {range === "custom" && (
+            <div className="flex gap-2">
+              <div><label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-1">From</label><input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} /></div>
+              <div><label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-1">To</label><input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} /></div>
+            </div>
+          )}
+          <div className="lg:ml-auto flex flex-col sm:flex-row gap-2 w-full lg:w-auto">
+            <input className="sm:w-52" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search product" />
+            <select className="sm:w-44" value={category} onChange={e => setCategory(e.target.value)}>
+              <option value="">All categories</option>
+              {categories.map(item => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <KpiCard label="Units Sold" value={report.totals.units_sold} />
+        <KpiCard label="Revenue" value={`₹${report.totals.revenue.toFixed(2)}`} accent="var(--bazaar-green)" />
+        <KpiCard label="Profit" value={`₹${report.totals.profit.toFixed(2)}`} accent="#047857" />
       </div>
 
       <div className="ledger-card p-5">
-        <h3 className="font-display font-700 mb-4 text-base">Recorded Products & Profit Margins</h3>
+        <h3 className="font-display font-700 mb-4 text-base">Product Sales Breakdown</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs font-mono uppercase text-[var(--ink-soft)] border-b border-[var(--line)]">
                 <th className="py-2.5 pr-4">Product</th>
                 <th className="pr-4">Category</th>
-                <th className="pr-4">Selling Price</th>
-                <th className="pr-4">Cost Price</th>
-                <th className="pr-4">Unit Profit Margin</th>
-                <th className="pr-4">Current Stock</th>
-                <th className="pr-4">Status</th>
+                <th className="pr-4">Units Sold</th>
+                <th className="pr-4">Revenue</th>
+                <th className="pr-4">Profit</th>
+                <th className="pr-4">Margin</th>
               </tr>
             </thead>
             <tbody>
-              {products.map((p, i) => (
-                <tr key={i} className="border-b border-[var(--line)] last:border-0">
-                  <td className="py-3 pr-4 font-semibold">{p.name}</td>
-                  <td className="pr-4 text-[var(--ink-soft)]">{p.category}</td>
-                  <td className="pr-4 font-mono">₹{p.selling_price}</td>
-                  <td className="pr-4 font-mono text-[var(--ink-soft)]">₹{p.cost_price}</td>
-                  <td className="pr-4 font-mono font-bold text-emerald-800">
-                    +₹{(p.selling_price - p.cost_price).toFixed(2)}/u
-                  </td>
-                  <td className="pr-4 font-mono font-bold">{p.current_stock} units</td>
-                  <td className="pr-4 text-xs font-mono text-emerald-700">▲ Active Sales Tracking</td>
+              {report.products.map(product => (
+                <tr key={product.product_id} className="border-b border-[var(--line)] last:border-0">
+                  <td className="py-3 pr-4 font-semibold">{product.product_name}</td>
+                  <td className="pr-4 text-[var(--ink-soft)]">{product.category}</td>
+                  <td className="pr-4 font-mono font-bold">{product.units_sold}</td>
+                  <td className="pr-4 font-mono text-emerald-800">₹{product.revenue.toFixed(2)}</td>
+                  <td className="pr-4 font-mono text-emerald-800">₹{product.profit.toFixed(2)}</td>
+                  <td className="pr-4 font-mono font-bold">{product.margin_pct}%</td>
                 </tr>
               ))}
+              {!loading && report.products.length === 0 && (
+                <tr><td colSpan="6" className="py-8 text-center text-[var(--ink-soft)]">No products match these filters.</td></tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -1166,6 +1211,8 @@ function SalesHistory({ shop }) {
 function Forecast({ shop }) {
   const [products, setProducts] = useState([]);
   const [productId, setProductId] = useState(null);
+  const [productSearch, setProductSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [horizon, setHorizon] = useState(7);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -1190,23 +1237,65 @@ function Forecast({ shop }) {
   useEffect(() => { runForecast(); }, [runForecast]);
 
   const product = products.find(p => p.id === productId);
+  const categories = [...new Set(products.map(p => p.category))].sort();
+  const filteredProducts = products.filter(p => (
+    (!categoryFilter || p.category === categoryFilter)
+    && p.name.toLowerCase().includes(productSearch.trim().toLowerCase())
+  ));
+  const modelMape = result ? Number(result.forecast.model_metrics.mape || 0) : 0;
+  const errorRate = modelMape / 100;
   const chartData = result ? [
-    ...result.forecast.historical.map(h => ({ date: h.date, actual: h.actual_units, forecast: null })),
-    ...result.forecast.daily_forecast.map(f => ({ date: f.date, actual: null, forecast: f.predicted_units })),
+    ...result.forecast.historical.map((h, index, history) => ({
+      date: h.date,
+      actual: h.actual_units,
+      forecast: index === history.length - 1 ? h.actual_units : null,
+    })),
+    ...result.forecast.daily_forecast.map(f => ({
+      date: f.date,
+      actual: null,
+      forecast: f.predicted_units,
+      lower: Math.max(0, Math.round(f.predicted_units * (1 - errorRate))),
+      upper: Math.round(f.predicted_units * (1 + errorRate)),
+      confidenceBand: [
+        Math.max(0, Math.round(f.predicted_units * (1 - errorRate))),
+        Math.round(f.predicted_units * (1 + errorRate)),
+      ],
+    })),
   ] : [];
+  const forecastStartDate = result?.forecast.daily_forecast[0]?.date;
+  const stockCoverDays = result && result.forecast.avg_daily_demand > 0
+    ? Math.floor(product.current_stock / result.forecast.avg_daily_demand)
+    : 0;
+  const nextSevenDays = result ? result.forecast.daily_forecast.slice(0, 7) : [];
 
   return (
     <div className="fade-in">
       <div className="mb-6">
         <h1 className="font-display text-2xl font-800 mb-1">Demand Forecast</h1>
-        <p className="text-[var(--ink-soft)] text-sm">Select a product and forecast planning horizon.</p>
+        <p className="text-[var(--ink-soft)] text-sm">Plan stock with demand, confidence range, and reorder timing in one place.</p>
+      </div>
+
+      <div className="ledger-card p-4 mb-6 flex flex-wrap items-end gap-4">
+        <div>
+          <label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-1">Search product</label>
+          <input className="w-56" value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="Type a product name" />
+        </div>
+        <div>
+          <label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-1">Category</label>
+          <select className="w-48" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
+            <option value="">All categories</option>
+            {categories.map(category => <option key={category} value={category}>{category}</option>)}
+          </select>
+        </div>
+        <span className="text-xs font-mono text-[var(--ink-soft)] self-center">{filteredProducts.length} products found</span>
       </div>
 
       <div className="flex flex-wrap items-center gap-4 mb-6">
         <div>
           <label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-1">Product</label>
           <select className="w-64" value={productId || ""} onChange={e => setProductId(parseInt(e.target.value))}>
-            {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {filteredProducts.length === 0 && <option value="">No matching products</option>}
+            {filteredProducts.map(p => <option key={p.id} value={p.id}>{p.name} — {p.category}</option>)}
           </select>
         </div>
         <div>
@@ -1228,10 +1317,11 @@ function Forecast({ shop }) {
 
       {result && product && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
             <KpiCard label="Expected Demand" value={`${result.forecast.expected_demand} units`} accent="var(--bazaar-green)" />
             <KpiCard label="Current Stock" value={`${product.current_stock} units`} />
-            <KpiCard label="Peak Daily Demand" value={`${result.forecast.peak_daily_demand} units/day`} />
+            <KpiCard label="Daily Average" value={`${result.forecast.avg_daily_demand} units`} />
+            <KpiCard label="Stock Cover" value={`${stockCoverDays} days`} accent={stockCoverDays < product.supplier_lead_time_days ? "var(--risk-high)" : "var(--ink)"} />
             <div className="ledger-card tag-corner p-5">
               <div className="text-xs font-mono uppercase tracking-wide text-[var(--ink-soft)] mb-2">Stockout Risk</div>
               <RiskStamp level={result.analysis.stockout_risk} />
@@ -1240,21 +1330,29 @@ function Forecast({ shop }) {
 
           <div className="ledger-card p-5 mb-6">
             <div className="flex items-center justify-between mb-2">
-              <h3 className="font-display font-700 text-base">Historical Demand vs Future Forecast</h3>
-              <div className="text-xs font-mono text-[var(--ink-soft)]">
+              <h3 className="font-display font-700 text-base">Sales History & Future Demand</h3>
+              <div className="hidden">
                 Model MAE: <span className="font-bold text-[var(--ink)]">{result.forecast.model_metrics.mae} units</span> · MAPE: <span className="font-bold text-[var(--ink)]">{result.forecast.model_metrics.mape}%</span>
               </div>
+              <span title={`Technical detail: MAE ${result.forecast.model_metrics.mae} units; MAPE ${result.forecast.model_metrics.mape}%`} className="text-xs font-mono text-[var(--ink-soft)] cursor-help border-b border-dotted border-[var(--ink-soft)]">Typically accurate within ~{Math.round(modelMape)}%</span>
+            </div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 mb-4 text-xs text-[var(--ink-soft)]">
+              <span><span className="inline-block w-5 border-t-2 border-[#625F55] align-middle mr-1" /> Past sales</span>
+              <span><span className="inline-block w-5 border-t-[3px] border-[var(--bazaar-green)] align-middle mr-1" /> Expected daily demand</span>
+              <span><span className="inline-block w-5 h-2 bg-[#E9C46A]/35 border border-[#E9C46A] align-middle mr-1" /> Likely demand range</span>
+              <span className="font-medium">The dashed line marks where the forecast starts.</span>
             </div>
             <ResponsiveContainer width="100%" height={320}>
-              <LineChart data={chartData}>
+              <ComposedChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-                <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={Math.ceil(chartData.length / 10)} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Legend />
-                <Line type="monotone" dataKey="actual" name="Actual (Historical)" stroke="var(--ink-soft)" strokeWidth={2} dot={false} connectNulls />
-                <Line type="monotone" dataKey="forecast" name="Forecast (ML Output)" stroke="var(--bazaar-green)" strokeWidth={2.5} dot={false} connectNulls />
-              </LineChart>
+                <XAxis dataKey="date" tick={{ fontSize: 10 }} interval={Math.max(0, Math.ceil(chartData.length / 6) - 1)} tickFormatter={date => date.slice(5)} />
+                <YAxis tick={{ fontSize: 11 }} label={{ value: "Units per day", angle: -90, position: "insideLeft", style: { fontSize: 11, fill: "#6B675D" } }} />
+                <Tooltip labelFormatter={date => `Date: ${date}`} formatter={(value, name) => name === "Likely range" ? [`${value[0]}–${value[1]} units`, name] : [`${value} units`, name]} />
+                <ReferenceLine x={forecastStartDate} stroke="var(--ink)" strokeDasharray="4 4" label={{ value: "Forecast starts", position: "insideTopRight", fontSize: 11, fill: "#4A463D" }} />
+                <Area type="monotone" dataKey="confidenceBand" name="Likely range" stroke="none" fill="#E9C46A" fillOpacity={0.3} legendType="none" connectNulls />
+                <Line type="monotone" dataKey="actual" name="Past sales" stroke="#625F55" strokeWidth={2.5} dot={false} connectNulls />
+                <Line type="monotone" dataKey="forecast" name="Expected demand" stroke="var(--bazaar-green)" strokeWidth={2.5} dot={false} connectNulls />
+              </ComposedChart>
             </ResponsiveContainer>
             <ChartInsight text={result.ai_insight} />
           </div>
@@ -1278,6 +1376,34 @@ function Forecast({ shop }) {
                 <span className="font-semibold font-mono text-[var(--turmeric)]">₹{result.analysis.excess_cost.potential_excess_cost}</span>
               </div>
             </div>
+          </div>
+
+          <div className="ledger-card p-5 mt-6">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="font-display font-700 text-base">How Much You May Sell Each Day</h3>
+                <p className="text-xs text-[var(--ink-soft)] mt-1">Likely demand range is based on the model’s historical error rate.</p>
+              </div>
+              <span className="text-xs font-mono text-[var(--ink-soft)]">Next 7 days</span>
+            </div>
+            <div className="overflow-x-auto pb-2"><div className="flex gap-3 min-w-max">
+              {nextSevenDays.map((day, index) => {
+                const low = Math.max(0, Math.round(day.predicted_units * (1 - errorRate)));
+                const high = Math.round(day.predicted_units * (1 + errorRate));
+                const date = new Date(`${day.date}T00:00:00`);
+                const dayLabel = index === 0 ? "Tomorrow" : date.toLocaleDateString(undefined, { weekday: "short" });
+                const dateLabel = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+                return (
+                  <div key={day.date} className="w-36 shrink-0 rounded-xl border border-[var(--line)] bg-[#FAF7EF] p-3">
+                    <div className="text-xs font-semibold">{dayLabel}</div>
+                    <div className="text-[10px] font-mono text-[var(--ink-soft)]">{dateLabel}</div>
+                    <div className="mt-3 text-[10px] uppercase font-mono text-[var(--ink-soft)]">Expected sales</div>
+                    <div className="font-display text-2xl font-800 text-[var(--bazaar-green)]">{day.predicted_units} <span className="text-xs font-sans text-[var(--ink-soft)]">units</span></div>
+                    <div className="text-[10px] text-[var(--ink-soft)]">likely {low}–{high} units</div>
+                  </div>
+                );
+              })}
+            </div></div>
           </div>
         </>
       )}
@@ -1393,6 +1519,18 @@ function WhatIf({ shop }) {
   const [event, setEvent] = useState(false);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const selectedProduct = products.find(product => product.id === productId);
+  const presets = [
+    { label: "10% price cut", price: -10, promo: false, event: false },
+    { label: "Festival offer", price: 0, promo: true, discount: 15, event: true },
+    { label: "5% price rise", price: 5, promo: false, event: false },
+  ];
+  const applyPreset = (preset) => {
+    setPriceChange(preset.price);
+    setPromo(preset.promo);
+    setDiscount(preset.discount || 10);
+    setEvent(preset.event);
+  };
 
   useEffect(() => {
     if (!shop) return;
@@ -1417,7 +1555,7 @@ function WhatIf({ shop }) {
     <div className="fade-in">
       <div className="mb-6">
         <h1 className="font-display text-2xl font-800 mb-1">What-if Scenario Simulator</h1>
-        <p className="text-[var(--ink-soft)] text-sm">Simulate how price shifts, promotions, or festival events alter projected demand.</p>
+        <p className="text-[var(--ink-soft)] text-sm">Test a business decision before you make it: compare demand, stock risk, and reorder needs.</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1427,6 +1565,12 @@ function WhatIf({ shop }) {
             <select value={productId || ""} onChange={e => setProductId(parseInt(e.target.value))}>
               {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
+          </div>
+          <div>
+            <label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-2">Quick scenarios</label>
+            <div className="flex flex-wrap gap-2">
+              {presets.map(preset => <button key={preset.label} type="button" className="text-xs px-3 py-1.5 rounded-full border border-[var(--line)] hover:border-[var(--bazaar-green)] hover:text-[var(--bazaar-green)] transition-colors" onClick={() => applyPreset(preset)}>{preset.label}</button>)}
+            </div>
           </div>
           <div>
             <label className="text-xs font-mono uppercase text-[var(--ink-soft)] block mb-1">Price Change (%)</label>
@@ -1449,11 +1593,16 @@ function WhatIf({ shop }) {
           <button className="btn-primary w-full mt-2" onClick={simulate} disabled={loading}>
             {loading ? "Simulating Scenario…" : "Run Simulation"}
           </button>
+          {selectedProduct && <p className="text-xs text-[var(--ink-soft)] rounded-lg bg-[#F4F8F5] p-3 border border-[#DCEBE1]">You are testing a 7-day scenario for <span className="font-semibold text-[var(--ink)]">{selectedProduct.name}</span>.</p>}
         </div>
 
         <div className="lg:col-span-2">
           {result ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="md:col-span-2 ledger-card p-4 bg-[#F4F8F5] border-[#D8EBDD] flex flex-wrap items-center justify-between gap-3">
+                <div><div className="text-xs font-mono uppercase text-[var(--ink-soft)]">Decision summary</div><div className="font-semibold mt-1">{result.scenario_forecast.percentage_change >= 0 ? "This scenario increases expected demand." : "This scenario reduces expected demand."}</div></div>
+                <span className={`font-display text-2xl font-800 ${result.scenario_forecast.percentage_change >= 0 ? "text-[var(--bazaar-green)]" : "text-[var(--brick)]"}`}>{result.scenario_forecast.percentage_change >= 0 ? "+" : ""}{result.scenario_forecast.percentage_change}%</span>
+              </div>
               <div className="ledger-card p-5">
                 <div className="text-xs font-mono uppercase text-[var(--ink-soft)] mb-2">Current Baseline Forecast</div>
                 <div className="font-display text-3xl font-800 mb-2">{result.current_forecast.expected_demand} units</div>
@@ -1633,10 +1782,15 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg)]">
+    <div className="flex min-h-screen bg-[var(--bg)] max-lg:flex-col">
       <Sidebar page={page} setPage={navigateTo} shop={shop} user={user} onLogout={handleLogout} />
-      <div className="flex-1 p-8 max-w-7xl overflow-x-hidden">
+      <div className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full overflow-x-hidden flex flex-col min-h-screen">
         {pages[page]}
+        <footer className="mt-auto pt-10 pb-2 text-center text-xs text-[var(--ink-soft)]">
+          <span className="font-display font-700 text-[var(--ink)]">ForecastIQ</span>
+          <span className="mx-2 text-[var(--line)]">•</span>
+          © {new Date().getFullYear()} ForecastIQ. All rights reserved.
+        </footer>
       </div>
     </div>
   );

@@ -47,6 +47,7 @@ class Product(Base):
 
     shop = relationship("Shop", back_populates="products")
     sales = relationship("SalesRecord", back_populates="product", cascade="all, delete-orphan")
+    sale_transactions = relationship("SaleTransaction", back_populates="product", cascade="all, delete-orphan")
     promotion = relationship("Promotion", back_populates="product", uselist=False, cascade="all, delete-orphan")
     event = relationship("EventInput", back_populates="product", uselist=False, cascade="all, delete-orphan")
 
@@ -60,6 +61,19 @@ class SalesRecord(Base):
     units_sold = Column(Float, nullable=False)
 
     product = relationship("Product", back_populates="sales")
+
+
+class SaleTransaction(Base):
+    """An immutable sale entry used for date-based sales reporting."""
+    __tablename__ = "sale_transactions"
+    id = Column(Integer, primary_key=True, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
+    units_sold = Column(Float, nullable=False)
+    revenue = Column(Float, nullable=False)
+    profit = Column(Float, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    product = relationship("Product", back_populates="sale_transactions")
 
 
 class Promotion(Base):
