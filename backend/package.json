@@ -1,0 +1,22 @@
+{
+  "name": "forecastiq-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node utils/seedDataset.js"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.5.7",
+    "@langchain/groq": "^1.3.4",
+    "axios": "^1.8.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^4.21.2",
+    "langchain": "^1.6.14",
+    "mongoose": "^8.12.1",
+    "zod": "^4.6.7"
+  }
+}

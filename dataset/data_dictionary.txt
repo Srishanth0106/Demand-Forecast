@@ -1,0 +1,33 @@
+Supermarket Demand Dataset Data Dictionary (dataset/supermarket_sales.csv)
+===========================================================================
+Rows: 131,520 | Products: 120 | Categories: 10 | Date range: 01-01-2023 to 31-12-2025 (1,096 days/product)
+
+Columns:
+1. product_name (string): Product name (120 unique SKUs, e.g. "Milk 1L", "Rice 5kg").
+2. category (string): Product category (10 categories: Bakery, Beverages, Dairy, Frozen Foods, Fruits, Groceries, Household Essentials, Personal Care, Snacks, Vegetables).
+3. date (string, DD-MM-YYYY): Calendar date of observation.
+4. price (float): Unit selling price on that date.
+5. discount_percentage (float): Promotional discount percentage applied (0.0 when no promotion).
+6. promotion_active (int, 0 or 1): Whether a promotion was active.
+7. day_of_week (string in CSV; encoded as int Mon=0..Sun=6 for lgbm.pkl): Day of week.
+8. is_weekend (int, 0 or 1): 1 if Saturday or Sunday, else 0.
+9. month (int, 1..12): Calendar month number.
+10. is_festival (int, 0 or 1): 1 if date falls within +-2 days of a major festival, else 0.
+11. festival_name (string or empty): Festival name when near/on a festival window.
+12. days_until_festival (int): Signed days offset to nearest festival (0 on festival day, >0 before, <0 after).
+13. temperature (float): Daily ambient temperature (°C).
+14. sales_lag_1 (int): Actual units sold 1 day prior (t - 1).
+15. sales_lag_7 (int): Actual units sold 7 days prior (t - 7).
+16. sales_lag_14 (int): Actual units sold 14 days prior (t - 14).
+17. sales_lag_30 (int): Actual units sold 30 days prior (t - 30).
+18. avg_sales_7 (float): Trailing 7-day average daily units sold ending on t - 1.
+19. avg_sales_14 (float): Trailing 14-day average daily units sold ending on t - 1.
+20. avg_sales_30 (float): Trailing 30-day average daily units sold ending on t - 1.
+21. next_day_demand (int, TARGET): Actual demand (units sold) on date t.
+
+Saved Model (ml-service/models/demand_model.pkl):
+- scikit-learn Pipeline:
+  - preprocessor (ColumnTransformer):
+    - cat: OneHotEncoder(handle_unknown='ignore') on ['product_name', 'category']
+    - num: passthrough on ['price', 'discount_percentage', 'promotion_active', 'day_of_week', 'is_weekend', 'month', 'is_festival', 'days_until_festival', 'temperature', 'sales_lag_1', 'sales_lag_7', 'sales_lag_14', 'sales_lag_30', 'avg_sales_7', 'avg_sales_14', 'avg_sales_30']
+  - regressor: LGBMRegressor(n_estimators=300, colsample_bytree=0.8, subsample=0.8, reg_lambda=1, random_state=42)
